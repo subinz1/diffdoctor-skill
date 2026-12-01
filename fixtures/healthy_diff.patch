@@ -1,0 +1,22 @@
+diff --git a/src/services/billing.ts b/src/services/billing.ts
+--- a/src/services/billing.ts
++++ b/src/services/billing.ts
+@@ -10,6 +10,14 @@ export async function chargeCard(userId: string, amount: number) {
++  try {
++    const result = await stripe.charges.create({ amount, customer: userId });
++    return result;
++  } catch (error) {
++    logger.error('Failed to process stripe charge', { userId, amount, error });
++    throw new PaymentProcessingException('Payment gateway error', error);
++  }
++}
+diff --git a/test/billing.test.ts b/test/billing.test.ts
+--- a/test/billing.test.ts
++++ b/test/billing.test.ts
+@@ -20,4 +20,8 @@ describe('Billing Service', () => {
++  it('should charge customer accurately', async () => {
++    const res = await chargeCard('usr_123', 500);
++    expect(res.status).toBe('succeeded');
++    expect(res.amount).toBe(500);
++  });
+});
