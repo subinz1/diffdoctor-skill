@@ -20,3 +20,33 @@ Recent 2026 data across 8.1M PRs (LinearB & Faros AI) found that code review tim
 1. **Diff Ingestion**: Inspects the active git staging area (`git diff HEAD`), a patch file, or GitHub PR branch.
 2. **Static Trap Analysis**: Scans line-by-line additions and deletions across TypeScript, Python, Go, Rust, Java, and Dart.
 3. **AI Safety Scorecard**: Assigns a letter grade (A to F) based on risk factors and provides precise line-level remediation instructions.
+
+
+---
+
+## 🚀 Quick Install & Usage
+
+### 1. Claude Code
+Install into your project's local skills directory:
+```bash
+git clone https://github.com/subinz1/diffdoctor-skill.git .claude/skills/diffdoctor
+```
+
+### 2. Cursor / Codex CLI / Cline
+Copy `SKILL.md` into your project's `.cursor/rules/`, `.cursor/skills/`, or root directory.
+
+### 3. Standalone Git Diff Audit
+Run before committing or submitting a PR:
+```bash
+python3 scripts/diffdoctor.py
+```
+Or audit a specific `.patch` file:
+```bash
+python3 scripts/diffdoctor.py --diff-file my_pr.patch --json
+```
+
+---
+
+## 📄 License
+MIT © [Subin George](https://github.com/subinz1)
+
