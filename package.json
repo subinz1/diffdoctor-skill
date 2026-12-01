@@ -1,0 +1,21 @@
+{
+  "name": "diffdoctor-skill",
+  "version": "1.0.0",
+  "description": "DiffDoctor - The AI Code Review & Anti-Trap Triage Agent Skill",
+  "main": "scripts/diffdoctor.py",
+  "scripts": {
+    "test": "python3 -m unittest discover tests",
+    "doctor": "python3 scripts/diffdoctor.py"
+  },
+  "keywords": [
+    "agent-skill",
+    "code-review",
+    "diff-audit",
+    "anti-hallucination",
+    "test-theater",
+    "claude-code",
+    "cursor"
+  ],
+  "author": "Subin George",
+  "license": "MIT"
+}
