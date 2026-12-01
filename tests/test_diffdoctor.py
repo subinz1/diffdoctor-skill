@@ -1,0 +1,65 @@
+import unittest
+import os
+import sys
+
+# Add scripts directory to path
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'scripts'))
+from diffdoctor import analyze_diff, calculate_grade
+
+class TestDiffDoctor(unittest.TestCase):
+    def setUp(self):
+        self.fixtures_dir = os.path.join(os.path.dirname(__file__), '..', 'fixtures')
+        self.trapped_patch = os.path.join(self.fixtures_dir, 'trapped_diff.patch')
+        self.healthy_patch = os.path.join(self.fixtures_dir, 'healthy_diff.patch')
+
+    def test_analyzes_trapped_diff_detects_all_hazards(self):
+        with open(self.trapped_patch, 'r') as f:
+            diff_text = f.read()
+
+        findings = analyze_diff(diff_text)
+        self.assertTrue(len(findings) >= 4, f"Expected at least 4 findings, got {len(findings)}")
+
+        # Verify Test Theater caught (it.skip, @ts-ignore, toBeTruthy)
+        theater_findings = [f for f in findings if f['trap'] == 'Test Theater']
+        self.assertTrue(len(theater_findings) >= 2)
+
+        # Verify Swallowed Exception caught
+        swallowed = [f for f in findings if f['trap'] == 'Swallowed Exception']
+        self.assertTrue(len(swallowed) >= 1)
+
+        # Verify Debug Debris caught (console.log)
+        debris = [f for f in findings if f['trap'] == 'Debug Debris']
+        self.assertTrue(len(debris) >= 1)
+
+        # Verify safety grade is F
+        grade = calculate_grade(findings)
+        self.assertEqual(grade, 'F')
+
+    def test_analyzes_healthy_diff_gives_grade_A(self):
+        with open(self.healthy_patch, 'r') as f:
+            diff_text = f.read()
+
+        findings = analyze_diff(diff_text)
+        self.assertEqual(len(findings), 0, f"Expected 0 findings for clean diff, got {len(findings)}")
+
+        grade = calculate_grade(findings)
+        self.assertEqual(grade, 'A')
+
+    def test_grade_calculation_thresholds(self):
+        # 0 critical, 0 warning = A
+        self.assertEqual(calculate_grade([]), 'A')
+
+        # 0 critical, 1 warning = B
+        self.assertEqual(calculate_grade([{'severity': 'warning'}]), 'B')
+
+        # 0 critical, 3 warnings = C
+        self.assertEqual(calculate_grade([{'severity': 'warning'}] * 3), 'C')
+
+        # 1 critical = D
+        self.assertEqual(calculate_grade([{'severity': 'critical'}]), 'D')
+
+        # 2 critical = F
+        self.assertEqual(calculate_grade([{'severity': 'critical'}, {'severity': 'critical'}]), 'F')
+
+if __name__ == '__main__':
+    unittest.main()

@@ -39,12 +39,15 @@ def analyze_diff(diff_text: str):
     findings = []
     current_file = None
     line_number = 0
+    in_empty_catch = False
+    catch_start_line = 0
 
     for raw_line in diff_text.splitlines():
         if raw_line.startswith('diff --git'):
             parts = raw_line.split(' ')
             if len(parts) >= 4:
                 current_file = parts[3].replace('b/', '')
+            in_empty_catch = False
             continue
 
         if raw_line.startswith('+++ b/'):
@@ -58,11 +61,13 @@ def analyze_diff(diff_text: str):
                     'severity': 'warning',
                     'message': f"Diff modifies sensitive file '{file_base}'",
                 })
+            in_empty_catch = False
             continue
 
         hunk_match = re.match(r'@@ -\d+,\d+ \+(\d+)', raw_line)
         if hunk_match:
             line_number = int(hunk_match.group(1)) - 1
+            in_empty_catch = False
             continue
 
         if raw_line.startswith('+') and not raw_line.startswith('+++'):
@@ -90,6 +95,26 @@ def analyze_diff(diff_text: str):
                         'message': desc,
                         'code': line_content,
                     })
+
+            # Detect multiline empty catch blocks
+            if re.search(r'\bcatch\s*\([^\)]*\)\s*\{', line_content):
+                in_empty_catch = True
+                catch_start_line = line_number
+            elif in_empty_catch:
+                if line_content.startswith('//') or not line_content:
+                    pass  # Still empty comment
+                elif line_content == '}':
+                    findings.append({
+                        'file': current_file or 'unknown',
+                        'line': catch_start_line,
+                        'trap': 'Swallowed Exception',
+                        'severity': 'critical',
+                        'message': 'Catch block contains no error handling or recovery logic',
+                        'code': 'catch (...) { ... }',
+                    })
+                    in_empty_catch = False
+                else:
+                    in_empty_catch = False
 
             for pattern, desc, severity in DEBRIS_PATTERNS:
                 if pattern.search(line_content):
