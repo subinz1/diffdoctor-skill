@@ -58,12 +58,22 @@ Activate this skill whenever:
 
 ---
 
-## 🛠️ Verification Command
-Before marking any feature as complete:
+## 🛠️ Verification & PR Review Commands
+Before marking any feature as complete or opening a pull request:
 ```bash
+# 1. Audit current working directory or staged diff
 python3 scripts/diffdoctor.py
+
+# 2. Audit against a target branch (e.g. main or origin/main)
+python3 scripts/diffdoctor.py --base origin/main
+
+# 3. Generate Markdown table for GitHub PR comments
+python3 scripts/diffdoctor.py --base origin/main --markdown
+
+# 4. Install automated pre-commit hook into your repo
+python3 scripts/diffdoctor.py --install-hook
 ```
-DiffDoctor will inspect your working directory's git diff and output a safety scorecard:
+DiffDoctor will inspect the git diff and output a safety scorecard:
 - **Grade A**: Zero traps detected. Clean diff.
 - **Grade B/C**: Minor warnings (e.g. questionable assertion or edge state).
-- **Grade D/F**: Severe traps detected (swallowed error, test theater). Must fix before review.
+- **Grade D/F**: Severe traps detected (swallowed error, test theater, leaked secret). Must fix before review.

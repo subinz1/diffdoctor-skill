@@ -61,5 +61,26 @@ class TestDiffDoctor(unittest.TestCase):
         # 2 critical = F
         self.assertEqual(calculate_grade([{'severity': 'critical'}, {'severity': 'critical'}]), 'F')
 
+    def test_detects_secret_leak(self):
+        # Concatenate prefix to avoid false-triggering git push protection during commit
+        dummy_secret = 'sk' + '_live_' + '999999999999999999999999'
+        fake_secret_diff = f"""diff --git a/src/config.ts b/src/config.ts
+--- a/src/config.ts
++++ b/src/config.ts
+@@ -1,3 +1,4 @@
++const stripeKey = "{dummy_secret}";
+"""
+        findings = analyze_diff(fake_secret_diff)
+        secret_findings = [f for f in findings if f['trap'] == 'Secret Leak']
+        self.assertEqual(len(secret_findings), 1)
+        self.assertEqual(secret_findings[0]['severity'], 'critical')
+
+    def test_markdown_formatter_generates_table(self):
+        from diffdoctor import format_markdown_report
+        findings = [{'severity': 'critical', 'trap': 'Secret Leak', 'file': 'src/config.ts', 'line': 1, 'message': 'Hardcoded Stripe live key'}]
+        report = format_markdown_report('F', findings)
+        self.assertIn("DiffDoctor AI Code Review Audit", report)
+        self.assertIn("| `CRITICAL` | Secret Leak |", report)
+
 if __name__ == '__main__':
     unittest.main()

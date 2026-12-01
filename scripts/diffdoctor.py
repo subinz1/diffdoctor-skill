@@ -25,9 +25,23 @@ SWALLOWED_ERROR_PATTERNS = [
     (re.compile(r'catch\s*\([^\)]*\)\s*\{\s*//\s*(ignore|todo|pass|do nothing)\s*\}', re.IGNORECASE), 'Swallowed exception with ignore comment', 'critical'),
 ]
 
+SECRET_LEAK_PATTERNS = [
+    (re.compile(r'sk_live_[0-9a-zA-Z]{24,}'), 'Hardcoded Stripe live secret key', 'critical'),
+    (re.compile(r'ghp_[0-9a-zA-Z]{36}'), 'Hardcoded GitHub personal access token', 'critical'),
+    (re.compile(r'AKIA[0-9A-Z]{16}'), 'Hardcoded AWS access key ID', 'critical'),
+    (re.compile(r'AIza[0-9A-Za-z-_]{35}'), 'Hardcoded Google API key', 'critical'),
+    (re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----'), 'Hardcoded cryptographic private key', 'critical'),
+]
+
+MOCK_DATA_PATTERNS = [
+    (re.compile(r'(?:const|let|var)\s+(?:mockData|fakeUsers|dummyData)\s*='), 'Leftover mock/dummy data declaration', 'warning'),
+    (re.compile(r'//\s*TODO:?\s*(?:replace with real|connect to real|mock api|hardcoded)', re.IGNORECASE), 'Unresolved mock/stub TODO marker', 'warning'),
+]
+
 DEBRIS_PATTERNS = [
     (re.compile(r'\bdebugger;'), 'Leftover debugger breakpoint', 'critical'),
-    (re.compile(r'\bconsole\.log\('), 'Leftover console.log debug statement', 'warning'),
+    (re.compile(r'\bconsole\.(log|debug|trace)\('), 'Leftover debug logging statement', 'warning'),
+    (re.compile(r'\bprint\([\'"]DEBUG:'), 'Leftover Python debug print statement', 'warning'),
 ]
 
 SCOPE_CREEP_FILENAMES = {
@@ -126,6 +140,30 @@ def analyze_diff(diff_text: str):
                         'message': desc,
                         'code': line_content,
                     })
+
+            for pattern, desc, severity in SECRET_LEAK_PATTERNS:
+                if pattern.search(line_content):
+                    findings.append({
+                        'file': current_file or 'unknown',
+                        'line': line_number,
+                        'trap': 'Secret Leak',
+                        'severity': severity,
+                        'message': desc,
+                        'code': '[REDACTED]',
+                    })
+
+            is_test_file = current_file and any(t in current_file.lower() for t in ['test', 'spec', 'fixture', 'mock'])
+            if not is_test_file:
+                for pattern, desc, severity in MOCK_DATA_PATTERNS:
+                    if pattern.search(line_content):
+                        findings.append({
+                            'file': current_file or 'unknown',
+                            'line': line_number,
+                            'trap': 'Mock Data in Prod',
+                            'severity': severity,
+                            'message': desc,
+                            'code': line_content,
+                        })
         elif not raw_line.startswith('-'):
             line_number += 1
 
@@ -145,11 +183,60 @@ def calculate_grade(findings):
         return 'D'
     return 'F'
 
+def format_markdown_report(grade: str, findings: list):
+    status_emoji = "✅" if grade in ['A', 'B'] else "❌"
+    lines = [
+        f"### {status_emoji} DiffDoctor AI Code Review Audit — Grade: **[{grade}]**\n",
+        "| Severity | Trap Category | Location | Issue Description |",
+        "| :--- | :--- | :--- | :--- |",
+    ]
+    if not findings:
+        lines.append("| 🟢 Clean | None | - | Clean diff with zero AI review traps detected |")
+    else:
+        for f in findings:
+            sev_badge = "`CRITICAL`" if f['severity'] == 'critical' else "`WARNING`"
+            lines.append(f"| {sev_badge} | {f['trap']} | `{f['file']}:{f['line']}` | {f['message']} |")
+
+    lines.append("\n<details><summary><b>Audit Details</b></summary>\n")
+    lines.append("DiffDoctor checks for the 6 classic AI traps: Test Theater, Swallowed Exceptions, Debug Debris, Leaked Secrets, Mock Data, and Scope Creep.\n")
+    lines.append("</details>")
+    return "\n".join(lines)
+
+def install_git_hook(repo_dir: str = '.'):
+    hook_dir = os.path.join(repo_dir, '.git', 'hooks')
+    if not os.path.isdir(hook_dir):
+        print(f"Error: '.git/hooks' directory not found in '{repo_dir}'. Is this a git repository?")
+        return False
+
+    hook_path = os.path.join(hook_dir, 'pre-commit')
+    hook_script = """#!/bin/sh
+# DiffDoctor Pre-commit Hook: Audit staged diff for AI traps
+echo "🩺 DiffDoctor: Auditing staged diff for AI code traps..."
+python3 scripts/diffdoctor.py
+if [ $? -ne 0 ]; then
+  echo "\\n❌ DiffDoctor: Code traps detected. Review issues before committing."
+  exit 1
+fi
+"""
+    with open(hook_path, 'w', encoding='utf-8') as f:
+        f.write(hook_script)
+    os.chmod(hook_path, 0o755)
+    print(f"✅ DiffDoctor: Successfully installed git pre-commit hook to '{hook_path}'")
+    return True
+
 def main():
     parser = argparse.ArgumentParser(description="DiffDoctor - AI Code Review Triage Auditor")
     parser.add_argument('--diff-file', help="Path to a .patch file")
+    parser.add_argument('--base', help="Compare against a base branch (e.g. main, origin/main)")
+    parser.add_argument('--markdown', action='store_true', help="Output formatted Markdown for GitHub PR comments")
+    parser.add_argument('--strict', action='store_true', help="Fail on warnings as well as critical traps")
+    parser.add_argument('--install-hook', action='store_true', help="Install automated git pre-commit hook")
     parser.add_argument('--json', action='store_true', help="Output results as JSON")
     args = parser.parse_args()
+
+    if args.install_hook:
+        success = install_git_hook()
+        sys.exit(0 if success else 1)
 
     diff_content = ""
     if args.diff_file:
@@ -160,25 +247,44 @@ def main():
             diff_content = f.read()
     else:
         try:
-            res = subprocess.run(['git', 'diff', 'HEAD'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            diff_content = res.stdout
-            if not diff_content.strip():
-                res_cached = subprocess.run(['git', 'diff', '--cached'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                diff_content = res_cached.stdout
+            if args.base:
+                cmd = ['git', 'diff', f'{args.base}...HEAD']
+                res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                diff_content = res.stdout
+                if not diff_content.strip():
+                    res = subprocess.run(['git', 'diff', args.base], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                    diff_content = res.stdout
+            else:
+                res = subprocess.run(['git', 'diff', 'HEAD'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                diff_content = res.stdout
+                if not diff_content.strip():
+                    res_cached = subprocess.run(['git', 'diff', '--cached'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                    diff_content = res_cached.stdout
         except Exception as e:
             print(f"Error running git diff: {e}")
             sys.exit(1)
 
     if not diff_content.strip():
-        print("🩺 DiffDoctor: No active diff detected to audit.")
+        if args.markdown:
+            print(format_markdown_report('A', []))
+        else:
+            print("🩺 DiffDoctor: No active diff detected to audit.")
         sys.exit(0)
 
     findings = analyze_diff(diff_content)
     grade = calculate_grade(findings)
 
+    if args.markdown:
+        print(format_markdown_report(grade, findings))
+        has_critical = any(f['severity'] == 'critical' for f in findings)
+        failed = has_critical or (args.strict and len(findings) > 0)
+        sys.exit(1 if failed else 0)
+
     if args.json:
         print(json.dumps({'grade': grade, 'findings': findings}, indent=2))
-        sys.exit(0 if grade in ['A', 'B'] else 1)
+        has_critical = any(f['severity'] == 'critical' for f in findings)
+        failed = has_critical or (args.strict and len(findings) > 0)
+        sys.exit(1 if failed else 0)
 
     print(f"\n🩺 DiffDoctor Report | Safety Grade: [{grade}]\n" + "=" * 48)
 
@@ -194,7 +300,9 @@ def main():
             print(f"  Code : {f['code']}")
 
     print("\n" + "=" * 48)
-    if grade in ['D', 'F']:
+    has_critical = any(f['severity'] == 'critical' for f in findings)
+    failed = has_critical or (args.strict and len(findings) > 0)
+    if failed:
         print("❌ FAILED: Severe traps detected. Resolve before submitting PR.\n")
         sys.exit(1)
     else:
