@@ -18,35 +18,49 @@ Recent 2026 telemetry across 8.1M pull requests (LinearB & Faros AI) reveals a c
 
 ---
 
-## 💻 Terminal Audit Preview
+## 💻 Quickstart & Terminal Audit
 
-Run DiffDoctor against any git diff or `.patch` file:
+Run DiffDoctor against any active git diff, base branch, or `.patch` file with zero configuration:
 
 ```bash
-$ python3 scripts/diffdoctor.py
+# 1. Audit active git diff (staged + unstaged)
+$ diffdoctor
 
-🩺 DiffDoctor Report | Safety Grade: [F]
-================================================
+# 2. Audit branch against main branch
+$ diffdoctor origin/main
 
-🔴 [CRITICAL] Test Theater at test/billing.test.ts:20
-  Issue: Skipped test suite or test case
-  Code : it.skip('should charge customer accurately', async () => {
+# 3. Audit a patch file
+$ diffdoctor my_feature.patch
 
-🔴 [CRITICAL] Test Theater at test/billing.test.ts:21
-  Issue: Suppressed typechecker warning
-  Code : // @ts-ignore
+# 4. Generate GitHub PR review comment markdown
+$ diffdoctor --markdown
 
-🟡 [WARNING] Test Theater at test/billing.test.ts:23
-  Issue: Weakened assertion (toBeTruthy instead of strict equal)
-  Code : expect(res).toBeTruthy();
+# 5. Install automated pre-commit hook
+$ diffdoctor --install-hook
+```
 
-🔴 [CRITICAL] Swallowed Exception at src/services/billing.ts:15
-  Issue: Catch block contains no error handling or recovery logic
-  Code : catch (...) { ... }
+```
+🩺 DiffDoctor AI Review Triage — Safety Grade: [F]
+======================================================
+  • [CRITICAL] Trap: Test Theater at test/billing.test.ts:20
+    Issue: Skipped test suite or test case
+    Code : it.skip('should charge customer accurately', async () => {
+    💡 Remedy: Restore strict equality assertions (`expect(val).toEqual(...)`) and fix the underlying typing or test logic.
 
-🟡 [WARNING] Debug Debris at src/services/billing.ts:13
-  Issue: Leftover console.log debug statement
-  Code : console.log("Charged:", result);
+  • [CRITICAL] Trap: Swallowed Exception at src/services/billing.ts:15
+    Issue: Catch block contains no error handling or recovery logic
+    Code : catch (...) { ... }
+    💡 Remedy: Replace empty catch/except with error logging or explicit rethrow:
+       catch (error) {
+         logger.error("Failed to complete operation", error);
+         throw error;
+       }
+
+  • [WARNING] Trap: Debug Debris at src/services/billing.ts:13
+    Issue: Leftover console.log debug statement
+    Code : console.log("Charged:", result);
+    💡 Remedy: Remove all temporary `console.log(...)`, `debugger;`, and debug print statements prior to committing.
+```
 
 ================================================
 ❌ FAILED: Severe traps detected. Resolve before submitting PR.

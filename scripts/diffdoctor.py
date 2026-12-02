@@ -224,35 +224,67 @@ fi
     print(f"✅ DiffDoctor: Successfully installed git pre-commit hook to '{hook_path}'")
     return True
 
-def main():
+class Style:
+    RESET = '\033[0m'
+    BOLD = '\033[1m'
+    DIM = '\033[2m'
+    RED = '\033[31m'
+    GREEN = '\033[32m'
+    YELLOW = '\033[33m'
+    BLUE = '\033[34m'
+    MAGENTA = '\033[35m'
+    CYAN = '\033[36m'
+    WHITE = '\033[37m'
+
+def color(text: str, *styles: str, enabled: bool = True) -> str:
+    if not enabled:
+        return text
+    return "".join(styles) + text + Style.RESET
+
+TRAP_REMEDIES = {
+    'Swallowed Exception': '💡 Remedy: Replace empty catch/except with error logging or explicit rethrow:\n       catch (error) {\n         logger.error("Failed to complete operation", error);\n         throw error;\n       }',
+    'Test Theater': '💡 Remedy: Restore strict equality assertions (`expect(val).toEqual(...)`) and fix the underlying typing or test logic.',
+    'Debug Debris': '💡 Remedy: Remove all temporary `console.log(...)`, `debugger;`, and debug print statements prior to committing.',
+    'Secret Leak': '🚨 CRITICAL REMEDY: Immediately rotate the exposed credential and store secrets in environment variables or a secret vault.',
+    'Mock Data in Prod': '💡 Remedy: Wire the component to production API client or repository methods before merging to main.',
+    'Scope Creep': '💡 Remedy: Isolate dependency updates or environment changes to a dedicated infrastructure PR.',
+}
+
+def parse_args():
     parser = argparse.ArgumentParser(description="DiffDoctor - AI Code Review Triage Auditor")
-    parser.add_argument('--diff-file', help="Path to a .patch file")
+    parser.add_argument('target', nargs='?', default=None, help="Path to patch file or base branch (e.g. main, origin/main)")
+    parser.add_argument('--diff-file', help="Explicit path to a .patch file")
     parser.add_argument('--base', help="Compare against a base branch (e.g. main, origin/main)")
     parser.add_argument('--markdown', action='store_true', help="Output formatted Markdown for GitHub PR comments")
     parser.add_argument('--strict', action='store_true', help="Fail on warnings as well as critical traps")
     parser.add_argument('--install-hook', action='store_true', help="Install automated git pre-commit hook")
+    parser.add_argument('--no-color', action='store_true', help="Disable colored output")
     parser.add_argument('--json', action='store_true', help="Output results as JSON")
-    args = parser.parse_args()
+    return parser.parse_args()
+
+def main():
+    args = parse_args()
+    use_color = not args.no_color and sys.stdout.isatty() and 'NO_COLOR' not in os.environ
 
     if args.install_hook:
         success = install_git_hook()
         sys.exit(0 if success else 1)
 
     diff_content = ""
-    if args.diff_file:
-        if not os.path.isfile(args.diff_file):
-            print(f"Error: Diff file '{args.diff_file}' not found.")
-            sys.exit(1)
-        with open(args.diff_file, 'r', encoding='utf-8', errors='ignore') as f:
+    target_arg = args.diff_file or args.target
+
+    if target_arg and os.path.isfile(target_arg):
+        with open(target_arg, 'r', encoding='utf-8', errors='ignore') as f:
             diff_content = f.read()
     else:
+        base_branch = args.base or (target_arg if target_arg and not os.path.isfile(target_arg) else None)
         try:
-            if args.base:
-                cmd = ['git', 'diff', f'{args.base}...HEAD']
+            if base_branch:
+                cmd = ['git', 'diff', f'{base_branch}...HEAD']
                 res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 diff_content = res.stdout
                 if not diff_content.strip():
-                    res = subprocess.run(['git', 'diff', args.base], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                    res = subprocess.run(['git', 'diff', base_branch], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                     diff_content = res.stdout
             else:
                 res = subprocess.run(['git', 'diff', 'HEAD'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -268,7 +300,7 @@ def main():
         if args.markdown:
             print(format_markdown_report('A', []))
         else:
-            print("🩺 DiffDoctor: No active diff detected to audit.")
+            print(color("🩺 DiffDoctor: No active diff detected to audit (working tree clean).", Style.GREEN, enabled=use_color))
         sys.exit(0)
 
     findings = analyze_diff(diff_content)
@@ -281,32 +313,48 @@ def main():
         sys.exit(1 if failed else 0)
 
     if args.json:
-        print(json.dumps({'grade': grade, 'findings': findings}, indent=2))
+        print(json.dumps({
+            'grade': grade,
+            'summary': {
+                'critical_traps': sum(1 for f in findings if f['severity'] == 'critical'),
+                'warnings': sum(1 for f in findings if f['severity'] == 'warning'),
+            },
+            'findings': findings,
+        }, indent=2))
         has_critical = any(f['severity'] == 'critical' for f in findings)
         failed = has_critical or (args.strict and len(findings) > 0)
         sys.exit(1 if failed else 0)
 
-    print(f"\n🩺 DiffDoctor Report | Safety Grade: [{grade}]\n" + "=" * 48)
+    grade_color = Style.GREEN if grade == 'A' else (Style.YELLOW if grade == 'B' else Style.RED)
+    banner = color(f"🩺 DiffDoctor AI Review Triage — Safety Grade: [{grade}]", Style.BOLD, grade_color, enabled=use_color)
+    print(f"\n{banner}\n" + "=" * 54)
 
     if not findings:
-        print("✅ Clean Diff! Zero AI anti-patterns or traps detected.")
+        print(color("✅ Clean Diff! Zero AI review traps or anti-patterns detected.\n", Style.GREEN, enabled=use_color))
         sys.exit(0)
 
     for f in findings:
-        sev_icon = "🔴 [CRITICAL]" if f['severity'] == 'critical' else "🟡 [WARNING]"
-        print(f"\n{sev_icon} {f['trap']} at {f['file']}:{f['line']}")
+        sev_color = Style.RED if f['severity'] == 'critical' else Style.YELLOW
+        sev_icon = color(f"[{f['severity'].upper()}]", Style.BOLD, sev_color, enabled=use_color)
+        trap_label = color(f"{f['trap']}", Style.BOLD, Style.WHITE, enabled=use_color)
+        loc = color(f"{f['file']}:{f['line']}", Style.CYAN, enabled=use_color)
+
+        print(f"\n{sev_icon} {trap_label} at {loc}")
         print(f"  Issue: {f['message']}")
         if 'code' in f:
-            print(f"  Code : {f['code']}")
+            print(f"  Code : {color(f['code'], Style.DIM, enabled=use_color)}")
+        remedy = TRAP_REMEDIES.get(f['trap'])
+        if remedy:
+            print(color(f"  {remedy}", Style.CYAN, enabled=use_color))
 
-    print("\n" + "=" * 48)
+    print("\n" + "=" * 54)
     has_critical = any(f['severity'] == 'critical' for f in findings)
     failed = has_critical or (args.strict and len(findings) > 0)
     if failed:
-        print("❌ FAILED: Severe traps detected. Resolve before submitting PR.\n")
+        print(color("❌ FAILED: Severe traps detected. Resolve before submitting PR.\n", Style.BOLD, Style.RED, enabled=use_color))
         sys.exit(1)
     else:
-        print("⚠️ Passed with warnings. Please review flagged items.\n")
+        print(color("⚠️ Passed with warnings. Please review flagged items.\n", Style.BOLD, Style.YELLOW, enabled=use_color))
         sys.exit(0)
 
 if __name__ == '__main__':

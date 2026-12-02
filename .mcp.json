@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "ai-guard": {
+      "command": "python3",
+      "args": ["scripts/mcp_server.py"],
+      "description": "AI Code Quality & Safety Guard (TokenLock, DiffDoctor, CodeScout)"
+    }
+  }
+}
