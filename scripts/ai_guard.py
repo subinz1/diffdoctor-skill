@@ -15,8 +15,10 @@ PARENT_DIR = os.path.dirname(SCRIPT_DIR)
 WORKSPACES_ROOT = os.path.dirname(PARENT_DIR)
 
 TOKENLOCK_PY = os.path.join(WORKSPACES_ROOT, 'tokenlock-skill', 'scripts', 'tokenlock.py')
+STATEGUARD_PY = os.path.join(WORKSPACES_ROOT, 'stateguard-skill', 'scripts', 'stateguard.py')
 DIFFDOCTOR_PY = os.path.join(WORKSPACES_ROOT, 'diffdoctor-skill', 'scripts', 'diffdoctor.py')
 CODESCOUT_PY = os.path.join(WORKSPACES_ROOT, 'codescout-skill', 'scripts', 'codescout.py')
+
 
 class Style:
     RESET = '\033[0m'
@@ -47,14 +49,24 @@ def run_unified_audit(target_dir: str, json_mode: bool = False, use_color: bool 
     except Exception:
         token_violations = []
 
-    # 2. Run DiffDoctor
+    # 2. Run StateGuard
+    state_violations = []
+    if os.path.exists(STATEGUARD_PY):
+        state_res = subprocess.run([sys.executable, STATEGUARD_PY, target_dir, '--json'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            state_data = json.loads(state_res.stdout)
+            state_violations = state_data.get('violations', [])
+        except Exception:
+            state_violations = []
+
+    # 3. Run DiffDoctor
     diff_res = subprocess.run([sys.executable, DIFFDOCTOR_PY, '--json'], cwd=target_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         diff_data = json.loads(diff_res.stdout)
     except Exception:
         diff_data = {'grade': 'A', 'findings': []}
 
-    # 3. Run CodeScout Duplicate Audit
+    # 4. Run CodeScout Duplicate Audit
     scout_res = subprocess.run([sys.executable, CODESCOUT_PY, '--dir', target_dir, '--audit', '--json'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         scout_dupes = json.loads(scout_res.stdout)
@@ -63,11 +75,12 @@ def run_unified_audit(target_dir: str, json_mode: bool = False, use_color: bool 
 
     # Score calculation (0 - 100)
     score = 100
-    score -= min(30, len(token_violations) * 5)
+    score -= min(25, len(token_violations) * 5)
+    score -= min(25, len(state_violations) * 5)
     critical_traps = sum(1 for f in diff_data.get('findings', []) if f.get('severity') == 'critical')
     warnings = sum(1 for f in diff_data.get('findings', []) if f.get('severity') == 'warning')
     score -= (critical_traps * 20 + warnings * 5)
-    score -= min(25, len(scout_dupes) * 10)
+    score -= min(20, len(scout_dupes) * 10)
     score = max(0, score)
 
     report = {
@@ -75,6 +88,10 @@ def run_unified_audit(target_dir: str, json_mode: bool = False, use_color: bool 
         'tokenlock': {
             'violations_count': len(token_violations),
             'status': 'PASS' if not token_violations else 'FAIL',
+        },
+        'stateguard': {
+            'violations_count': len(state_violations),
+            'status': 'PASS' if not state_violations else 'FAIL',
         },
         'diffdoctor': {
             'grade': diff_data.get('grade', 'A'),
@@ -100,6 +117,10 @@ def run_unified_audit(target_dir: str, json_mode: bool = False, use_color: bool 
     tl_icon = color("✅ [PASS]", Style.GREEN, enabled=use_color) if not token_violations else color(f"❌ [{len(token_violations)} DRIFT]", Style.RED, enabled=use_color)
     print(f"  • Design System (TokenLock) : {tl_icon}")
 
+    # StateGuard section
+    sg_icon = color("✅ [PASS]", Style.GREEN, enabled=use_color) if not state_violations else color(f"❌ [{len(state_violations)} SLOP]", Style.RED, enabled=use_color)
+    print(f"  • UI Lifecycle (StateGuard) : {sg_icon}")
+
     # DiffDoctor section
     dd_grade = diff_data.get('grade', 'A')
     dd_color = Style.GREEN if dd_grade == 'A' else (Style.YELLOW if dd_grade == 'B' else Style.RED)
@@ -116,10 +137,11 @@ def run_unified_audit(target_dir: str, json_mode: bool = False, use_color: bool 
 def install_all_hooks(target_dir: str = '.'):
     print("🛡️ Installing AI-Guard universal pre-commit hooks...")
     s1 = subprocess.run([sys.executable, TOKENLOCK_PY, '--install-hook'], cwd=target_dir).returncode == 0
-    s2 = subprocess.run([sys.executable, DIFFDOCTOR_PY, '--install-hook'], cwd=target_dir).returncode == 0
-    s3 = subprocess.run([sys.executable, CODESCOUT_PY, '--install-hook'], cwd=target_dir).returncode == 0
-    if s1 and s2 and s3:
-        print("✅ Successfully installed all 3 AI developer skill hooks!")
+    s2 = subprocess.run([sys.executable, STATEGUARD_PY, '--install-hook'], cwd=target_dir).returncode == 0
+    s3 = subprocess.run([sys.executable, DIFFDOCTOR_PY, '--install-hook'], cwd=target_dir).returncode == 0
+    s4 = subprocess.run([sys.executable, CODESCOUT_PY, '--install-hook'], cwd=target_dir).returncode == 0
+    if s1 and s2 and s3 and s4:
+        print("✅ Successfully installed all 4 AI developer skill pre-commit hooks!")
     else:
         print("⚠️ Some hooks failed to install. Check repository directory.")
 
@@ -128,6 +150,8 @@ def main():
         cmd = sys.argv[1].lower()
         if cmd in ('lock', 'tokenlock'):
             run_subcommand(TOKENLOCK_PY, sys.argv[2:])
+        elif cmd in ('state', 'stateguard'):
+            run_subcommand(STATEGUARD_PY, sys.argv[2:])
         elif cmd in ('doctor', 'diffdoctor'):
             run_subcommand(DIFFDOCTOR_PY, sys.argv[2:])
         elif cmd in ('scout', 'codescout'):
@@ -142,6 +166,7 @@ def main():
 
     # Default: Run unified audit on current directory
     run_unified_audit('.')
+
 
 if __name__ == '__main__':
     main()
