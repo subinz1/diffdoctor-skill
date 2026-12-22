@@ -82,5 +82,19 @@ class TestDiffDoctor(unittest.TestCase):
         self.assertIn("DiffDoctor AI Code Review Audit", report)
         self.assertIn("| `CRITICAL` | Secret Leak |", report)
 
+    def test_hook_installation_preserves_existing_hook(self):
+        import tempfile
+        from pathlib import Path
+        from diffdoctor import install_git_hook
+        with tempfile.TemporaryDirectory() as directory:
+            hooks = Path(directory) / '.git' / 'hooks'
+            hooks.mkdir(parents=True)
+            self.assertTrue(install_git_hook(directory))
+            hook = hooks / 'pre-commit'
+            original = hook.read_text()
+            self.assertIn(os.path.abspath(__import__('diffdoctor').__file__), original)
+            self.assertFalse(install_git_hook(directory))
+            self.assertEqual(hook.read_text(), original)
+
 if __name__ == '__main__':
     unittest.main()

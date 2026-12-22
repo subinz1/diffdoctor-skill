@@ -9,6 +9,7 @@ import sys
 import json
 import argparse
 import subprocess
+import shlex
 
 TEST_THEATER_PATTERNS = [
     (re.compile(r'\b(it|test|describe)\.skip\b'), 'Skipped test suite or test case', 'critical'),
@@ -209,17 +210,21 @@ def install_git_hook(repo_dir: str = '.'):
         return False
 
     hook_path = os.path.join(hook_dir, 'pre-commit')
-    hook_script = """#!/bin/sh
+    hook_script = f"""#!/bin/sh
 # DiffDoctor Pre-commit Hook: Audit staged diff for AI traps
 echo "🩺 DiffDoctor: Auditing staged diff for AI code traps..."
-python3 scripts/diffdoctor.py
+python3 {shlex.quote(os.path.abspath(__file__))}
 if [ $? -ne 0 ]; then
   echo "\\n❌ DiffDoctor: Code traps detected. Review issues before committing."
   exit 1
 fi
 """
-    with open(hook_path, 'w', encoding='utf-8') as f:
-        f.write(hook_script)
+    try:
+        with open(hook_path, 'x', encoding='utf-8') as f:
+            f.write(hook_script)
+    except FileExistsError:
+        print(f"Error: '{hook_path}' already exists; leaving it unchanged.")
+        return False
     os.chmod(hook_path, 0o755)
     print(f"✅ DiffDoctor: Successfully installed git pre-commit hook to '{hook_path}'")
     return True
