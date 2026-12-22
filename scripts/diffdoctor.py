@@ -281,6 +281,10 @@ def main():
     diff_content = ""
     target_arg = args.diff_file or args.target
 
+    if args.diff_file and not os.path.isfile(args.diff_file):
+        print(f"Error: diff file not found: {args.diff_file}", file=sys.stderr)
+        sys.exit(2)
+
     if target_arg and os.path.isfile(target_arg):
         with open(target_arg, 'r', encoding='utf-8', errors='ignore') as f:
             diff_content = f.read()
@@ -290,15 +294,27 @@ def main():
             if base_branch:
                 cmd = ['git', 'diff', f'{base_branch}...HEAD']
                 res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                if res.returncode:
+                    print(f"Error running git diff: {res.stderr.strip()}", file=sys.stderr)
+                    sys.exit(2)
                 diff_content = res.stdout
                 if not diff_content.strip():
                     res = subprocess.run(['git', 'diff', base_branch], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                    if res.returncode:
+                        print(f"Error running git diff: {res.stderr.strip()}", file=sys.stderr)
+                        sys.exit(2)
                     diff_content = res.stdout
             else:
                 res = subprocess.run(['git', 'diff', 'HEAD'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                if res.returncode:
+                    print(f"Error running git diff: {res.stderr.strip()}", file=sys.stderr)
+                    sys.exit(2)
                 diff_content = res.stdout
                 if not diff_content.strip():
                     res_cached = subprocess.run(['git', 'diff', '--cached'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                    if res_cached.returncode:
+                        print(f"Error running git diff: {res_cached.stderr.strip()}", file=sys.stderr)
+                        sys.exit(2)
                     diff_content = res_cached.stdout
         except Exception as e:
             print(f"Error running git diff: {e}")
@@ -307,6 +323,8 @@ def main():
     if not diff_content.strip():
         if args.markdown:
             print(format_markdown_report('A', []))
+        elif args.json:
+            print(json.dumps({'grade': 'A', 'summary': {'critical_traps': 0, 'warnings': 0}, 'findings': []}, indent=2))
         else:
             print(color("🩺 DiffDoctor: No active diff detected to audit (working tree clean).", Style.GREEN, enabled=use_color))
         sys.exit(0)

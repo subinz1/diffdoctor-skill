@@ -101,12 +101,45 @@ class TestDiffDoctor(unittest.TestCase):
         findings = analyze_diff(diff)
         self.assertEqual(findings[0]['line'], 1)
 
+    def test_git_failure_is_not_a_clean_diff(self):
+        import subprocess
+        import tempfile
+        script = os.path.abspath(__import__('diffdoctor').__file__)
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([sys.executable, script], cwd=directory,
+                                    capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Error running git diff', result.stderr)
+
+    def test_missing_diff_file_is_an_error(self):
+        import subprocess
+        script = os.path.abspath(__import__('diffdoctor').__file__)
+        result = subprocess.run([sys.executable, script, '--diff-file', '/missing.patch'],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('diff file not found', result.stderr)
+
     def test_secret_is_redacted_in_other_findings_on_the_same_line(self):
         dummy_secret = 'sk' + '_live_' + '999999999999999999999999'
         diff = f'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-old\n+console.log("{dummy_secret}");\n'
         findings = analyze_diff(diff)
         self.assertTrue(any(item['trap'] == 'Debug Debris' for item in findings))
         self.assertNotIn(dummy_secret, str(findings))
+
+    def test_clean_diff_json_is_machine_readable(self):
+        import json
+        import subprocess
+        from unittest.mock import patch
+        from diffdoctor import main
+        from io import StringIO
+        result = subprocess.CompletedProcess(['git', 'diff'], 0, stdout='', stderr='')
+        with patch('sys.argv', ['diffdoctor', '--json']), \
+             patch('diffdoctor.subprocess.run', return_value=result), \
+             patch('sys.stdout', new_callable=StringIO) as output, \
+             self.assertRaises(SystemExit) as exit_status:
+            main()
+        self.assertEqual(exit_status.exception.code, 0)
+        self.assertEqual(json.loads(output.getvalue())['findings'], [])
 
 if __name__ == '__main__':
     unittest.main()
