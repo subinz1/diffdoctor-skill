@@ -9,6 +9,7 @@ import sys
 import json
 import argparse
 import subprocess
+import shlex
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PARENT_DIR = os.path.dirname(SCRIPT_DIR)
@@ -43,47 +44,35 @@ def run_subcommand(tool_script: str, args: list):
     res = subprocess.run(cmd)
     sys.exit(res.returncode)
 
+def run_json_audit(name: str, script: str, args: list, cwd: str = None):
+    if not os.path.isfile(script):
+        print(f"Error: {name} is not installed at {script}", file=sys.stderr)
+        sys.exit(2)
+    result = subprocess.run([sys.executable, script] + args, cwd=cwd,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if result.returncode not in (0, 1):
+        print(f"Error: {name} could not complete its audit: {result.stderr.strip()}", file=sys.stderr)
+        sys.exit(2)
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        print(f"Error: {name} did not return valid audit results", file=sys.stderr)
+        sys.exit(2)
+
 def run_unified_audit(target_dir: str, json_mode: bool = False, use_color: bool = True):
-    # 1. Run TokenLock
-    token_res = subprocess.run([sys.executable, TOKENLOCK_PY, '--path', target_dir, '--json'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    try:
-        token_violations = json.loads(token_res.stdout)
-    except Exception:
-        token_violations = []
-
-    # 2. Run StateGuard
-    state_violations = []
-    if os.path.exists(STATEGUARD_PY):
-        state_res = subprocess.run([sys.executable, STATEGUARD_PY, target_dir, '--json'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        try:
-            state_data = json.loads(state_res.stdout)
-            state_violations = state_data.get('violations', [])
-        except Exception:
-            state_violations = []
-
-    # 3. Run DiffDoctor
-    diff_res = subprocess.run([sys.executable, DIFFDOCTOR_PY, '--json'], cwd=target_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    try:
-        diff_data = json.loads(diff_res.stdout)
-    except Exception:
-        diff_data = {'grade': 'A', 'findings': []}
-
-    # 4. Run CodeScout Duplicate Audit
-    scout_res = subprocess.run([sys.executable, CODESCOUT_PY, '--dir', target_dir, '--audit', '--json'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    try:
-        scout_dupes = json.loads(scout_res.stdout)
-    except Exception:
-        scout_dupes = {}
-
-    # 5. Run PackGuard Registry & Dependency Audit
-    pack_res = subprocess.run([sys.executable, PACKGUARD_PY, 'audit', target_dir, '--offline', '--json'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    try:
-        pack_data = json.loads(pack_res.stdout)
-        hallucinated_pkgs = pack_data.get('hallucinated', 0)
-        typosquat_pkgs = pack_data.get('typosquats', 0)
-    except Exception:
-        hallucinated_pkgs = 0
-        typosquat_pkgs = 0
+    token_violations = run_json_audit('TokenLock', TOKENLOCK_PY, ['--path', target_dir, '--json'])
+    state_data = run_json_audit('StateGuard', STATEGUARD_PY, [target_dir, '--json'])
+    state_violations = state_data['violations']
+    diff_data = run_json_audit('DiffDoctor', DIFFDOCTOR_PY, ['--json'], cwd=target_dir)
+    scout_dupes = run_json_audit('CodeScout', CODESCOUT_PY, ['--dir', target_dir, '--audit', '--json'])
+    pack_data = run_json_audit('PackGuard', PACKGUARD_PY, ['audit', target_dir, '--offline', '--json'])
+    if not {'passed', 'unverified', 'errors'}.issubset(pack_data):
+        print('Error: PackGuard must report unverified packages and manifest errors; update PackGuard.', file=sys.stderr)
+        sys.exit(2)
+    hallucinated_pkgs = pack_data['hallucinated']
+    typosquat_pkgs = pack_data['typosquats']
+    unverified_pkgs = pack_data['unverified']
+    pack_passed = pack_data['passed']
 
     # Score calculation (0 - 100)
     score = 100
@@ -94,10 +83,14 @@ def run_unified_audit(target_dir: str, json_mode: bool = False, use_color: bool 
     score -= (critical_traps * 20 + warnings * 5)
     score -= min(20, len(scout_dupes) * 10)
     score -= (hallucinated_pkgs * 25 + typosquat_pkgs * 10)
+    score -= min(20, unverified_pkgs * 5 + len(pack_data.get('errors', [])) * 10)
     score = max(0, score)
+    passed = (score >= 80 and pack_passed and not token_violations
+              and not state_violations and critical_traps == 0)
 
     report = {
         'overall_health_score': score,
+        'passed': passed,
         'tokenlock': {
             'violations_count': len(token_violations),
             'status': 'PASS' if not token_violations else 'FAIL',
@@ -118,13 +111,15 @@ def run_unified_audit(target_dir: str, json_mode: bool = False, use_color: bool 
         'packguard': {
             'hallucinated': hallucinated_pkgs,
             'typosquats': typosquat_pkgs,
-            'status': 'PASS' if (hallucinated_pkgs == 0 and typosquat_pkgs == 0) else 'FAIL',
+            'unverified': unverified_pkgs,
+            'errors': pack_data.get('errors', []),
+            'status': 'PASS' if pack_passed else 'FAIL',
         }
     }
 
     if json_mode:
         print(json.dumps(report, indent=2))
-        sys.exit(0 if score >= 80 else 1)
+        sys.exit(0 if passed else 1)
 
     # Terminal Report Card
     score_color = Style.GREEN if score >= 85 else (Style.YELLOW if score >= 65 else Style.RED)
@@ -150,26 +145,44 @@ def run_unified_audit(target_dir: str, json_mode: bool = False, use_color: bool 
     print(f"  • Code Reuse (CodeScout)     : {cs_icon}")
 
     # PackGuard section
-    if hallucinated_pkgs == 0 and typosquat_pkgs == 0:
+    if pack_passed:
         pg_icon = color("✅ [PASS]", Style.GREEN, enabled=use_color)
     else:
-        pg_icon = color(f"❌ [{hallucinated_pkgs} HALLUCINATED, {typosquat_pkgs} TYPOSQUAT]", Style.RED, enabled=use_color)
+        pg_icon = color(f"❌ [{hallucinated_pkgs} HALLUCINATED, {typosquat_pkgs} TYPOSQUAT, {unverified_pkgs} UNVERIFIED]", Style.RED, enabled=use_color)
     print(f"  • Registry Guard (PackGuard) : {pg_icon}")
 
     print("=" * 60 + "\n")
-    sys.exit(0 if score >= 80 else 1)
+    sys.exit(0 if passed else 1)
 
 def install_all_hooks(target_dir: str = '.'):
-    print("🛡️ Installing AI-Guard universal pre-commit hooks...")
-    s1 = subprocess.run([sys.executable, TOKENLOCK_PY, '--install-hook'], cwd=target_dir).returncode == 0
-    s2 = subprocess.run([sys.executable, STATEGUARD_PY, '--install-hook'], cwd=target_dir).returncode == 0
-    s3 = subprocess.run([sys.executable, DIFFDOCTOR_PY, '--install-hook'], cwd=target_dir).returncode == 0
-    s4 = subprocess.run([sys.executable, CODESCOUT_PY, '--install-hook'], cwd=target_dir).returncode == 0
-    s5 = subprocess.run([sys.executable, PACKGUARD_PY, '--install-hook'], cwd=target_dir).returncode == 0
-    if s1 and s2 and s3 and s4 and s5:
-        print("✅ Successfully installed all 5 AI developer skill pre-commit hooks!")
-    else:
-        print("⚠️ Some hooks failed to install. Check repository directory.")
+    hook_dir = os.path.join(target_dir, '.git', 'hooks')
+    if not os.path.isdir(hook_dir):
+        print("Error: Git hooks directory not found.", file=sys.stderr)
+        return False
+    commands = [
+        (TOKENLOCK_PY, ['--path', '.']),
+        (STATEGUARD_PY, ['.']),
+        (DIFFDOCTOR_PY, []),
+        (CODESCOUT_PY, ['--audit']),
+        (PACKGUARD_PY, ['audit', '--offline']),
+    ]
+    missing = [script for script, _ in commands if not os.path.isfile(script)]
+    if missing:
+        print(f"Error: skill scripts are missing: {', '.join(missing)}", file=sys.stderr)
+        return False
+    hook_path = os.path.join(hook_dir, 'pre-commit')
+    lines = ['#!/bin/sh', 'set -e', 'export CI=1']
+    lines.extend(' '.join(shlex.quote(part) for part in [sys.executable, script, *args])
+                 for script, args in commands)
+    try:
+        with open(hook_path, 'x', encoding='utf-8') as hook:
+            hook.write('\n'.join(lines) + '\n')
+    except FileExistsError:
+        print(f"Error: '{hook_path}' already exists; leaving it unchanged.", file=sys.stderr)
+        return False
+    os.chmod(hook_path, 0o755)
+    print(f"✅ Installed AI-Guard pre-commit hook to '{hook_path}'")
+    return True
 
 def main():
     if len(sys.argv) > 1:
@@ -185,8 +198,7 @@ def main():
         elif cmd in ('pack', 'packguard'):
             run_subcommand(PACKGUARD_PY, sys.argv[2:])
         elif cmd == 'install-hooks':
-            install_all_hooks(sys.argv[2] if len(sys.argv) > 2 else '.')
-            sys.exit(0)
+            sys.exit(0 if install_all_hooks(sys.argv[2] if len(sys.argv) > 2 else '.') else 1)
         elif cmd == 'audit':
             target = sys.argv[2] if len(sys.argv) > 2 and not sys.argv[2].startswith('-') else '.'
             json_mode = '--json' in sys.argv
