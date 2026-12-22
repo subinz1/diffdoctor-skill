@@ -5,16 +5,15 @@
 [![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero-emerald.svg)](#zero-dependencies)
 [![Compatible: Claude Code | Cursor | Codex | Cline](https://img.shields.io/badge/Agents-Claude%20Code%20%7C%20Cursor%20%7C%20Codex%20%7C%20Cline-black.svg)](#-universal-agent-installation)
 
-**DiffDoctor** is an open-standard Agent Skill (`SKILL.md`) that solves the **441% code review bottleneck**. It automatically inspects git diffs, PR branches, and AI modifications for the **6 Classic AI Traps** before code ever reaches human review or production CI.
+**DiffDoctor** is an Agent Skill (`SKILL.md`) and heuristic scanner for common patterns in added lines of Git diffs.
 
 ---
 
 ## 🚨 The Bottleneck
 
-Recent 2026 telemetry across 8.1M pull requests (LinearB & Faros AI) reveals a crisis in AI code quality:
-* **Review time has surged by 441.5%**: Engineers spend 5x longer reviewing AI code because errors are subtle, plausible, and easy to overlook.
-* **PR acceptance dropped to 32.7%**: Down from 84.4% for human-authored PRs.
-* **The "Almost-Right" Trap**: 66% of developers report that AI produces code that looks working on the surface, but conceals swallowed exceptions, weakened tests, and silent regressions.
+DiffDoctor highlights patterns that merit a closer look, such as skipped tests,
+empty exception handlers, and debug statements. It can miss defects and flag
+intentional code; a clean report is not a substitute for human review.
 
 ---
 
@@ -60,8 +59,6 @@ $ diffdoctor --install-hook
     Issue: Leftover console.log debug statement
     Code : console.log("Charged:", result);
     💡 Remedy: Remove all temporary `console.log(...)`, `debugger;`, and debug print statements prior to committing.
-```
-
 ================================================
 ❌ FAILED: Severe traps detected. Resolve before submitting PR.
 ```
@@ -70,14 +67,21 @@ $ diffdoctor --install-hook
 
 ## 🩺 The 6 Classic AI Traps Checked
 
-| Trap | How AI Injects It | DiffDoctor Remedy |
-|---|---|---|
-| **1. Test Theater** | Softens assertions to `toBeTruthy()`, skips tests (`it.skip`), or adds `@ts-ignore` to fake green CI. | Flags weakened tests and forces strict deep-equality assertions. |
-| **2. Swallowed Exceptions** | Silently catches errors with empty `catch (e) {}` blocks, hiding runtime failures from monitoring. | Flags unhandled error blocks and demands explicit error handling. |
-| **3. Phantom Imports** | Hallucinates packages or methods not listed in project manifests. | Verifies import resolution against installed dependencies. |
-| **4. Unintended Scope Creep** | AI quietly modifies lockfiles, `tsconfig.json`, or unprompted files. | Warns when sensitive configuration files are touched. |
-| **5. Missing Edge States** | Generates views with 0 handling for Empty, Loading, and Network Error states. | Mandates explicit edge-case branches before PR approval. |
-| **6. Reinvented Helpers** | Re-implements helper functions when standard repo utilities already exist. | Enforces reuse of canonical utilities. |
+| Category | Examples flagged |
+|---|---|
+| Test patterns | Skipped tests and selected assertion/type suppressions |
+| Swallowed exceptions | Selected empty `catch` and `except` blocks |
+| Debug debris | `debugger` and selected debug-print statements |
+| Secret patterns | Selected credential formats, redacted in findings |
+| Mock data | Selected mock declarations outside test files |
+| Scope | Changes to selected configuration and lockfiles |
+
+The scanner does not resolve imports or prove that UI states and existing
+helpers were handled correctly.
+
+The optional `ai-guard` combined audit requires all five skill scripts as
+sibling repositories. Update PackGuard to a version that reports unverified
+packages and manifest errors before using the combined audit.
 
 ---
 
@@ -96,11 +100,11 @@ Copy `SKILL.md` into `.cursor/rules/` or add to project rules.
 Clone into `.codex/skills/` or reference `SKILL.md` in your agent prompt.
 
 ### 4. Git Pre-Commit Hook
-Block trap-laden diffs before `git commit`:
+From the target repository, install a hook with the path to the skill:
 ```bash
-echo "python3 scripts/diffdoctor.py" >> .git/hooks/pre-commit
-chmod +x .git/hooks/pre-commit
+python3 /path/to/diffdoctor/scripts/diffdoctor.py --install-hook
 ```
+The installer leaves an existing hook unchanged.
 
 ### 5. GitHub Actions PR Gate
 ```yaml
@@ -113,14 +117,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - run: python3 scripts/diffdoctor.py --diff-file <(git diff origin/main...HEAD)
+      - uses: actions/checkout@v4
+        with:
+          repository: subinz1/diffdoctor-skill
+          path: .diffdoctor-skill
+      - run: python3 .diffdoctor-skill/scripts/diffdoctor.py --base origin/main
 ```
 
 ---
 
 ## ⚡ Zero Dependencies
 
-DiffDoctor has **zero npm or pip dependencies**. It runs in under **5 milliseconds** using Python standard libraries (`re`, `subprocess`, `argparse`, `json`).
+DiffDoctor uses the Python standard library and requires no external npm or pip dependencies.
 
 ---
 

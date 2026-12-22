@@ -1,24 +1,19 @@
 ---
 name: diffdoctor
-description: Audit code changes and git diffs for the 6 classic AI review traps before human review.
-version: 1.0.0
-author: Subin George
-tags:
-  - code-review
-  - diff-audit
-  - git
-  - quality
-  - security
-  - testing
-  - anti-hallucination
+description: Triage git diffs for common review hazards when asked to audit changes.
+license: MIT
+metadata:
+  author: Subin George
+  version: "1.0.0"
+  tags: code-review, diff-audit, git, quality, security, testing
 ---
 
 # DiffDoctor: The AI Code Review & Anti-Trap Triage Skill
 
 ## 🎯 Purpose & Scope
-AI agents write code quickly, but reviews take 440% longer because agents frequently introduce subtle, plausible-looking anti-patterns.
-
-DiffDoctor acts as an automated triage physician for code changes, checking every diff line against the **6 Classic AI Traps**.
+DiffDoctor flags selected patterns in added diff lines for human review. Its
+heuristics can miss problems or flag intentional code; a clean report is not a
+security audit or a substitute for reviewing behavior and tests.
 
 ---
 
@@ -46,7 +41,8 @@ Activate this skill whenever:
 
 ### Trap 4: Unintended Scope Creep
 - ❌ **Violation**: AI quietly modifying files outside the prompt's scope (e.g. editing `tsconfig.json`, `package-lock.json`, or unrequested refactorings).
-- ✅ **Remedy**: Discard changes to out-of-scope files (`git checkout <file>`).
+- ✅ **Remedy**: Flag unrelated changes for the owner to review; never discard
+  existing changes without explicit approval.
 
 ### Trap 5: Missing Edge States
 - ❌ **Violation**: Generating UI views with only a "happy path" (no empty state, no error handling, no loading skeleton).
@@ -59,21 +55,21 @@ Activate this skill whenever:
 ---
 
 ## 🛠️ Verification & PR Review Commands
-Before marking any feature as complete or opening a pull request:
+When asked to audit a diff, run the script from this skill's directory:
 ```bash
 # 1. Audit current working directory or staged diff
-python3 scripts/diffdoctor.py
+python3 /path/to/diffdoctor/scripts/diffdoctor.py
 
 # 2. Audit against a target branch (e.g. main or origin/main)
-python3 scripts/diffdoctor.py --base origin/main
+python3 /path/to/diffdoctor/scripts/diffdoctor.py --base origin/main
 
 # 3. Generate Markdown table for GitHub PR comments
-python3 scripts/diffdoctor.py --base origin/main --markdown
-
-# 4. Install automated pre-commit hook into your repo
-python3 scripts/diffdoctor.py --install-hook
+python3 /path/to/diffdoctor/scripts/diffdoctor.py --base origin/main --markdown
 ```
 DiffDoctor will inspect the git diff and output a safety scorecard:
-- **Grade A**: Zero traps detected. Clean diff.
+- **Grade A**: No configured patterns detected.
 - **Grade B/C**: Minor warnings (e.g. questionable assertion or edge state).
 - **Grade D/F**: Severe traps detected (swallowed error, test theater, leaked secret). Must fix before review.
+
+Verify findings in context. Install a Git hook only when requested; the
+installer leaves an existing hook untouched.
