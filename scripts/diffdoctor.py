@@ -79,7 +79,7 @@ def analyze_diff(diff_text: str):
             in_empty_catch = False
             continue
 
-        hunk_match = re.match(r'@@ -\d+,\d+ \+(\d+)', raw_line)
+        hunk_match = re.match(r'@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@', raw_line)
         if hunk_match:
             line_number = int(hunk_match.group(1)) - 1
             in_empty_catch = False
@@ -88,6 +88,9 @@ def analyze_diff(diff_text: str):
         if raw_line.startswith('+') and not raw_line.startswith('+++'):
             line_number += 1
             line_content = raw_line[1:].strip()
+            display_content = '[REDACTED]' if any(
+                pattern.search(line_content) for pattern, _, _ in SECRET_LEAK_PATTERNS
+            ) else line_content
 
             for pattern, desc, severity in TEST_THEATER_PATTERNS:
                 if pattern.search(line_content):
@@ -97,7 +100,7 @@ def analyze_diff(diff_text: str):
                         'trap': 'Test Theater',
                         'severity': severity,
                         'message': desc,
-                        'code': line_content,
+                        'code': display_content,
                     })
 
             for pattern, desc, severity in SWALLOWED_ERROR_PATTERNS:
@@ -108,7 +111,7 @@ def analyze_diff(diff_text: str):
                         'trap': 'Swallowed Exception',
                         'severity': severity,
                         'message': desc,
-                        'code': line_content,
+                        'code': display_content,
                     })
 
             # Detect multiline empty catch blocks
@@ -139,7 +142,7 @@ def analyze_diff(diff_text: str):
                         'trap': 'Debug Debris',
                         'severity': severity,
                         'message': desc,
-                        'code': line_content,
+                        'code': display_content,
                     })
 
             for pattern, desc, severity in SECRET_LEAK_PATTERNS:
@@ -163,9 +166,9 @@ def analyze_diff(diff_text: str):
                             'trap': 'Mock Data in Prod',
                             'severity': severity,
                             'message': desc,
-                            'code': line_content,
+                            'code': display_content,
                         })
-        elif not raw_line.startswith('-'):
+        elif raw_line.startswith(' '):
             line_number += 1
 
     return findings

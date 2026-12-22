@@ -96,5 +96,17 @@ class TestDiffDoctor(unittest.TestCase):
             self.assertFalse(install_git_hook(directory))
             self.assertEqual(hook.read_text(), original)
 
+    def test_single_line_hunk_reports_the_correct_line(self):
+        diff = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-old\n+debugger;\n'
+        findings = analyze_diff(diff)
+        self.assertEqual(findings[0]['line'], 1)
+
+    def test_secret_is_redacted_in_other_findings_on_the_same_line(self):
+        dummy_secret = 'sk' + '_live_' + '999999999999999999999999'
+        diff = f'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-old\n+console.log("{dummy_secret}");\n'
+        findings = analyze_diff(diff)
+        self.assertTrue(any(item['trap'] == 'Debug Debris' for item in findings))
+        self.assertNotIn(dummy_secret, str(findings))
+
 if __name__ == '__main__':
     unittest.main()
