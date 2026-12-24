@@ -5,7 +5,7 @@
 [![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero-emerald.svg)](#zero-dependencies)
 [![Compatible: Claude Code | Cursor | Codex | Cline](https://img.shields.io/badge/Agents-Claude%20Code%20%7C%20Cursor%20%7C%20Codex%20%7C%20Cline-black.svg)](#-universal-agent-installation)
 
-**DiffDoctor** is an Agent Skill (`SKILL.md`) and heuristic scanner for common patterns in added lines of Git diffs.
+**DiffDoctor** is an Agent Skill (`SKILL.md`) and heuristic scanner for common patterns in Git diffs.
 
 ---
 
@@ -14,6 +14,7 @@
 DiffDoctor highlights patterns that merit a closer look, such as skipped tests,
 empty exception handlers, and debug statements. It can miss defects and flag
 intentional code; a clean report is not a substitute for human review.
+Empty-catch checks use context within each diff hunk and can miss code outside it.
 
 ---
 

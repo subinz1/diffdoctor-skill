@@ -101,6 +101,64 @@ class TestDiffDoctor(unittest.TestCase):
         findings = analyze_diff(diff)
         self.assertEqual(findings[0]['line'], 1)
 
+    def test_catch_with_context_handler_is_not_reported_as_empty(self):
+        diff = (
+            'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n'
+            '@@ -1 +1,3 @@\n+} catch (error) {\n handleError(error);\n+}\n'
+        )
+        findings = analyze_diff(diff)
+        self.assertFalse(any(item['trap'] == 'Swallowed Exception' for item in findings))
+
+    def test_empty_catch_with_context_closing_brace_is_reported(self):
+        diff = (
+            'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n'
+            '@@ -1 +1,3 @@\n+} catch (error) {\n+  // ignored\n }\n'
+        )
+        findings = analyze_diff(diff)
+        swallowed = [item for item in findings if item['trap'] == 'Swallowed Exception']
+        self.assertEqual(len(swallowed), 1)
+        self.assertEqual(swallowed[0]['line'], 1)
+
+    def test_empty_catch_with_comment_on_closing_brace_is_reported(self):
+        diff = (
+            'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n'
+            '@@ -1 +1,3 @@\n+} catch (error) {\n+  // ignored\n } // end handler\n'
+        )
+        swallowed = [item for item in analyze_diff(diff) if item['trap'] == 'Swallowed Exception']
+        self.assertEqual(len(swallowed), 1)
+
+    def test_inline_catch_does_not_mark_later_brace_as_empty_catch(self):
+        diff = (
+            'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n'
+            '@@ -0,0 +1,2 @@\n+} catch (error) { handleError(error); }\n+}\n'
+        )
+        findings = analyze_diff(diff)
+        self.assertFalse(any(item['trap'] == 'Swallowed Exception' for item in findings))
+
+    def test_removed_handler_leaving_an_empty_catch_is_reported(self):
+        diff = (
+            'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n'
+            '@@ -1,3 +1,2 @@\n } catch (error) {\n-  handleError(error);\n }\n'
+        )
+        swallowed = [item for item in analyze_diff(diff) if item['trap'] == 'Swallowed Exception']
+        self.assertEqual(len(swallowed), 1)
+        self.assertEqual(swallowed[0]['line'], 1)
+
+    def test_unchanged_empty_catch_is_not_reported(self):
+        diff = (
+            'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n'
+            '@@ -1,2 +1,3 @@\n } catch (error) {\n }\n+nextStep();\n'
+        )
+        self.assertFalse(any(item['trap'] == 'Swallowed Exception' for item in analyze_diff(diff)))
+
+    def test_inline_empty_catch_is_reported_once(self):
+        diff = (
+            'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n'
+            '@@ -0,0 +1,2 @@\n+} catch (error) {}\n+}\n'
+        )
+        swallowed = [item for item in analyze_diff(diff) if item['trap'] == 'Swallowed Exception']
+        self.assertEqual(len(swallowed), 1)
+
     def test_git_failure_is_not_a_clean_diff(self):
         import subprocess
         import tempfile

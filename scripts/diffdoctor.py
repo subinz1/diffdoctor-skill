@@ -50,12 +50,26 @@ SCOPE_CREEP_FILENAMES = {
     'tsconfig.json', '.env', '.env.local', 'docker-compose.yml'
 }
 
+CATCH_START_REGEX = re.compile(r'\bcatch\s*\([^\)]*\)\s*\{')
+CATCH_END_REGEX = re.compile(r'^}\s*(?:$|;|//|finally\b)')
+
 def analyze_diff(diff_text: str):
     findings = []
     current_file = None
     line_number = 0
     in_empty_catch = False
     catch_start_line = 0
+    catch_changed = False
+
+    def report_empty_catch():
+        findings.append({
+            'file': current_file or 'unknown',
+            'line': catch_start_line,
+            'trap': 'Swallowed Exception',
+            'severity': 'critical',
+            'message': 'Catch block contains no error handling or recovery logic',
+            'code': 'catch (...) { ... }',
+        })
 
     for raw_line in diff_text.splitlines():
         if raw_line.startswith('diff --git'):
@@ -115,21 +129,19 @@ def analyze_diff(diff_text: str):
                     })
 
             # Detect multiline empty catch blocks
-            if re.search(r'\bcatch\s*\([^\)]*\)\s*\{', line_content):
-                in_empty_catch = True
-                catch_start_line = line_number
+            catch_match = CATCH_START_REGEX.search(line_content)
+            if catch_match:
+                remainder = line_content[catch_match.end():].strip()
+                in_empty_catch = not remainder or remainder.startswith('//')
+                catch_changed = in_empty_catch
+                if in_empty_catch:
+                    catch_start_line = line_number
             elif in_empty_catch:
+                catch_changed = True
                 if line_content.startswith('//') or not line_content:
                     pass  # Still empty comment
-                elif line_content == '}':
-                    findings.append({
-                        'file': current_file or 'unknown',
-                        'line': catch_start_line,
-                        'trap': 'Swallowed Exception',
-                        'severity': 'critical',
-                        'message': 'Catch block contains no error handling or recovery logic',
-                        'code': 'catch (...) { ... }',
-                    })
+                elif CATCH_END_REGEX.match(line_content):
+                    report_empty_catch()
                     in_empty_catch = False
                 else:
                     in_empty_catch = False
@@ -170,6 +182,22 @@ def analyze_diff(diff_text: str):
                         })
         elif raw_line.startswith(' '):
             line_number += 1
+            line_content = raw_line[1:].strip()
+            if in_empty_catch:
+                if line_content and not line_content.startswith('//'):
+                    if CATCH_END_REGEX.match(line_content) and catch_changed:
+                        report_empty_catch()
+                    in_empty_catch = False
+            else:
+                catch_match = CATCH_START_REGEX.search(line_content)
+                if catch_match:
+                    remainder = line_content[catch_match.end():].strip()
+                    in_empty_catch = not remainder or remainder.startswith('//')
+                    catch_changed = False
+                    if in_empty_catch:
+                        catch_start_line = line_number
+        elif raw_line.startswith('-') and in_empty_catch:
+            catch_changed = True
 
     return findings
 
