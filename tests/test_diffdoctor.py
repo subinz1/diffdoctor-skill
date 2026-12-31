@@ -227,6 +227,14 @@ class TestDiffDoctor(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('diff file not found', result.stderr)
 
+    def test_conflicting_output_formats_are_rejected(self):
+        import subprocess
+        script = os.path.abspath(__import__('diffdoctor').__file__)
+        result = subprocess.run([sys.executable, script, '--json', '--markdown'],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('not allowed with argument', result.stderr)
+
     def test_secret_is_redacted_in_other_findings_on_the_same_line(self):
         dummy_secret = 'sk' + '_live_' + '999999999999999999999999'
         diff = f'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-old\n+console.log("{dummy_secret}");\n'
