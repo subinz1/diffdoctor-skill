@@ -123,6 +123,29 @@ class TestDiffDoctor(unittest.TestCase):
             self.assertTrue(any(f['trap'] == 'Debug Debris'
                                 for f in json.loads(result.stdout)['findings']))
 
+    def test_base_comparison_does_not_include_uncommitted_changes(self):
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        script = os.path.abspath(__import__('diffdoctor').__file__)
+        with tempfile.TemporaryDirectory() as directory:
+            def git(*args):
+                subprocess.run(['git', *args], cwd=directory, check=True, capture_output=True)
+
+            git('init')
+            git('config', 'user.name', 'Test User')
+            git('config', 'user.email', 'test@example.com')
+            source = Path(directory) / 'app.js'
+            source.write_text('safe();\n')
+            git('add', 'app.js')
+            git('commit', '-m', 'base')
+            source.write_text('debugger;\n')
+            result = subprocess.run([sys.executable, script, '--base', 'HEAD', '--json'],
+                                    cwd=directory, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(json.loads(result.stdout)['findings'], [])
+
     def test_single_line_hunk_reports_the_correct_line(self):
         diff = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-old\n+debugger;\n'
         findings = analyze_diff(diff)

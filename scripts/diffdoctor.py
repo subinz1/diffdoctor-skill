@@ -336,12 +336,6 @@ def main():
                     print(f"Error running git diff: {res.stderr.strip()}", file=sys.stderr)
                     sys.exit(2)
                 diff_content = res.stdout
-                if not diff_content.strip():
-                    res = subprocess.run(['git', 'diff', base_branch], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                    if res.returncode:
-                        print(f"Error running git diff: {res.stderr.strip()}", file=sys.stderr)
-                        sys.exit(2)
-                    diff_content = res.stdout
             else:
                 res = subprocess.run(['git', 'diff', 'HEAD'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 if res.returncode:
