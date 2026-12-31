@@ -37,7 +37,13 @@ $ diffdoctor --markdown
 
 # 5. Install automated pre-commit hook
 $ diffdoctor --install-hook
+
+# 6. Audit exactly what is staged for the next commit
+$ diffdoctor --staged
 ```
+
+The installed hook audits the staged index, including changes hidden by later
+working-tree edits.
 
 ```
 🩺 DiffDoctor AI Review Triage — Safety Grade: [F]

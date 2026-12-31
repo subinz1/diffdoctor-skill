@@ -244,7 +244,7 @@ def install_git_hook(repo_dir: str = '.'):
     hook_script = f"""#!/bin/sh
 # DiffDoctor Pre-commit Hook: Audit staged diff for AI traps
 echo "🩺 DiffDoctor: Auditing staged diff for AI code traps..."
-python3 {shlex.quote(os.path.abspath(__file__))}
+python3 {shlex.quote(os.path.abspath(__file__))} --staged
 if [ $? -ne 0 ]; then
   echo "\\n❌ DiffDoctor: Code traps detected. Review issues before committing."
   exit 1
@@ -291,12 +291,16 @@ def parse_args():
     parser.add_argument('target', nargs='?', default=None, help="Path to patch file or base branch (e.g. main, origin/main)")
     parser.add_argument('--diff-file', help="Explicit path to a .patch file")
     parser.add_argument('--base', help="Compare against a base branch (e.g. main, origin/main)")
+    parser.add_argument('--staged', action='store_true', help="Audit only the staged changes")
     parser.add_argument('--markdown', action='store_true', help="Output formatted Markdown for GitHub PR comments")
     parser.add_argument('--strict', action='store_true', help="Fail on warnings as well as critical traps")
     parser.add_argument('--install-hook', action='store_true', help="Install automated git pre-commit hook")
     parser.add_argument('--no-color', action='store_true', help="Disable colored output")
     parser.add_argument('--json', action='store_true', help="Output results as JSON")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.staged and (args.target or args.diff_file or args.base):
+        parser.error('--staged cannot be combined with a patch file or base branch')
+    return args
 
 def main():
     args = parse_args()
@@ -319,7 +323,13 @@ def main():
     else:
         base_branch = args.base or (target_arg if target_arg and not os.path.isfile(target_arg) else None)
         try:
-            if base_branch:
+            if args.staged:
+                res = subprocess.run(['git', 'diff', '--cached'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                if res.returncode:
+                    print(f"Error running git diff: {res.stderr.strip()}", file=sys.stderr)
+                    sys.exit(2)
+                diff_content = res.stdout
+            elif base_branch:
                 cmd = ['git', 'diff', f'{base_branch}...HEAD']
                 res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 if res.returncode:

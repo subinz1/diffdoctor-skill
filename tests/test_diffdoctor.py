@@ -93,8 +93,35 @@ class TestDiffDoctor(unittest.TestCase):
             hook = hooks / 'pre-commit'
             original = hook.read_text()
             self.assertIn(os.path.abspath(__import__('diffdoctor').__file__), original)
+            self.assertIn('--staged', original)
             self.assertFalse(install_git_hook(directory))
             self.assertEqual(hook.read_text(), original)
+
+    def test_staged_audit_sees_changes_hidden_by_worktree_edits(self):
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        script = os.path.abspath(__import__('diffdoctor').__file__)
+        with tempfile.TemporaryDirectory() as directory:
+            def git(*args):
+                subprocess.run(['git', *args], cwd=directory, check=True, capture_output=True)
+
+            git('init')
+            git('config', 'user.name', 'Test User')
+            git('config', 'user.email', 'test@example.com')
+            source = Path(directory) / 'app.js'
+            source.write_text('safe();\n')
+            git('add', 'app.js')
+            git('commit', '-m', 'base')
+            source.write_text('debugger;\n')
+            git('add', 'app.js')
+            source.write_text('safe();\n')
+            result = subprocess.run([sys.executable, script, '--staged', '--json'], cwd=directory,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertTrue(any(f['trap'] == 'Debug Debris'
+                                for f in json.loads(result.stdout)['findings']))
 
     def test_single_line_hunk_reports_the_correct_line(self):
         diff = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-old\n+debugger;\n'
